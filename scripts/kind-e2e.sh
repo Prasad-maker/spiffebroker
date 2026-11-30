@@ -21,7 +21,6 @@ cd "$(dirname "$0")/.."
 cluster=${KIND_CLUSTER:-spiffebroker}
 ctx=kind-$cluster
 image=docker.io/library/spiffebroker:dev
-postgres=docker.io/library/postgres:18.7
 api_port=18080
 
 for tool in docker kind kubectl helm go jq openssl; do
@@ -79,8 +78,10 @@ kind get clusters 2>/dev/null | grep -qx "$cluster" || kind create cluster --nam
 if [[ ${SKIP_BUILD:-} != 1 ]]; then
   docker build --load --target runtime -t "$image" .
 fi
-docker image inspect "$postgres" >/dev/null 2>&1 || docker pull "$postgres"
-kind load docker-image --name "$cluster" "$image" "$postgres"
+# Only the locally built image is loaded; the node pulls PostgreSQL itself.
+# (kind cannot load pulled multi-platform images from Docker's containerd
+# image store: the index names platforms whose content is not stored.)
+kind load docker-image --name "$cluster" "$image"
 go build -o bin/sbctl ./cmd/sbctl
 
 step "PostgreSQL, TLS only (namespace spiffebroker-deps)"

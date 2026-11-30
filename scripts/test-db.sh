@@ -23,17 +23,21 @@ if ! docker container inspect "$NAME" >/dev/null 2>&1; then
 fi
 docker start "$NAME" >/dev/null
 
-for _ in $(seq 1 60); do
-  if docker exec "$NAME" pg_isready -U postgres -q 2>/dev/null; then break; fi
+# On first start the entrypoint initialises the database with a temporary
+# server that listens on the Unix socket only, then restarts. Only the final
+# server accepts TCP connections, so wait for TCP and talk TCP.
+ready=
+for _ in $(seq 1 120); do
+  if docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; then ready=1; break; fi
   sleep 0.5
 done
-# pg_isready can succeed while the entrypoint still runs its temporary server.
-for _ in $(seq 1 60); do
-  if docker exec "$NAME" psql -U postgres -Atqc 'select 1' >/dev/null 2>&1; then break; fi
-  sleep 0.5
-done
+if [[ -z $ready ]]; then
+  echo "test-db.sh: PostgreSQL did not become ready" >&2
+  docker logs --tail 30 "$NAME" >&2
+  exit 1
+fi
 
-psql() { docker exec -i "$NAME" psql -v ON_ERROR_STOP=1 -U postgres -q "$@"; }
+psql() { docker exec -i -e PGPASSWORD=postgres "$NAME" psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U postgres -q "$@"; }
 
 psql -d postgres -c 'DROP DATABASE IF EXISTS spiffebroker WITH (FORCE)'
 psql -d postgres -c 'CREATE DATABASE spiffebroker'
