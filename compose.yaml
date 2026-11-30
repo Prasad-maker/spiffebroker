@@ -1,0 +1,136 @@
+# Local SpiffeBroker stack: `make up` (or docker compose up --build --wait),
+# then `make demo`.
+#
+#   broker-a   http://localhost:8080  (API)   http://localhost:9090 (admin: /readyz, /metrics)
+#   broker-b   http://localhost:8082  (API)   http://localhost:9092 (admin)   second replica, same database
+#   devissuer  http://localhost:8081  DEVELOPMENT-ONLY Kubernetes/OIDC token issuer
+#
+# Every credential below is a development placeholder: the key encryption
+# key, the platform admin token and the database passwords. Ports bind to
+# localhost only, because the development issuer mints tokens for any
+# workload.
+name: spiffebroker
+
+x-broker-image: &broker-image
+  image: spiffebroker:dev
+  build:
+    context: .
+    target: runtime
+    args:
+      VERSION: compose
+
+x-broker-env: &broker-env
+  SPIFFEBROKER_LOG_LEVEL: info
+  SPIFFEBROKER_DATABASE_URL: postgres://spiffebroker_broker:broker@postgres:5432/spiffebroker?sslmode=disable
+  # DEVELOPMENT ONLY. Generate a real key with: openssl rand -hex 32
+  SPIFFEBROKER_KEY_ENCRYPTION_KEY: 6465762d6f6e6c792d6b65792d656e6372797074696f6e2d6b65792d21212121
+  SPIFFEBROKER_PLATFORM_ADMIN_TOKEN: dev-platform-admin-token-do-not-use-in-production
+  # Both replicas sit behind one public URL in production; the issuer in
+  # JWT-SVIDs and OIDC discovery must be the same on every replica.
+  SPIFFEBROKER_PUBLIC_URL: http://localhost:8080
+  # The development issuer serves its keys over plain HTTP on the compose
+  # network, which production configurations must not allow.
+  SPIFFEBROKER_ALLOW_INSECURE_JWKS: "true"
+  SPIFFEBROKER_DB_MAX_CONNS: ${SPIFFEBROKER_DB_MAX_CONNS:-32}
+  # The container's memory limit (mem_limit below), as the Helm chart passes
+  # it through the downward API: the broker derives GOMEMLIMIT and GOGC from it.
+  SPIFFEBROKER_MEMORY_LIMIT: "536870912"
+
+x-healthcheck: &broker-healthcheck
+  test: ["CMD", "spiffebroker", "healthcheck"]
+  interval: 3s
+  timeout: 3s
+  retries: 10
+  start_period: 5s
+
+services:
+  postgres:
+    image: postgres:18.7
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: spiffebroker
+      SPIFFEBROKER_OWNER_PASSWORD: owner
+      SPIFFEBROKER_BROKER_PASSWORD: broker
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deploy/sql/bootstrap-roles.sql:/spiffebroker/bootstrap-roles.sql:ro
+      - ./deploy/docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-spiffebroker-roles.sh:ro
+    healthcheck:
+      # TCP, not the socket: the entrypoint's init server listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "spiffebroker"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *broker-image
+    command: ["migrate", "up"]
+    environment:
+      SPIFFEBROKER_DATABASE_URL: postgres://spiffebroker_owner:owner@postgres:5432/spiffebroker?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  devissuer:
+    image: spiffebroker-devissuer:dev
+    build:
+      context: .
+      target: devissuer
+    environment:
+      # Tokens name the issuer by the address the brokers fetch keys from.
+      DEVISSUER_ISSUER: http://devissuer:8081
+      DEVISSUER_SECRET: dev-issuer-secret
+    ports:
+      - 127.0.0.1:8081:8081
+    restart: unless-stopped
+
+  broker-a:
+    <<: *broker-image
+    command: ["serve"]
+    mem_limit: 512m
+    environment:
+      <<: *broker-env
+    ports:
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:9090:9090
+    healthcheck: *broker-healthcheck
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      devissuer:
+        condition: service_started
+
+  broker-b:
+    <<: *broker-image
+    command: ["serve"]
+    mem_limit: 512m
+    environment:
+      <<: *broker-env
+    ports:
+      - 127.0.0.1:8082:8080
+      - 127.0.0.1:9092:9090
+    healthcheck: *broker-healthcheck
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      devissuer:
+        condition: service_started
+
+  # Load generator: make loadtest (docker compose --profile loadtest run --rm --no-deps sbload ...).
+  sbload:
+    image: spiffebroker-sbload:dev
+    build:
+      context: .
+      target: sbload
+    profiles: [loadtest]
+    environment:
+      SBLOAD_BROKER: http://broker-a:8080
+      SBLOAD_DEVISSUER: http://devissuer:8081
+      SBLOAD_DEVISSUER_SECRET: dev-issuer-secret
+      SBLOAD_PLATFORM_TOKEN: dev-platform-admin-token-do-not-use-in-production
+
+volumes:
+  pgdata:

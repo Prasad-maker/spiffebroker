@@ -1,0 +1,55 @@
+version: "2"
+
+run:
+  # Lint the integration tests too; they are behind a build tag.
+  build-tags: [integration]
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - unconvert
+    - usestdlibvars
+  settings:
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling
+    rules:
+      # Tests build fixtures with fixed inputs and talk to local fakes.
+      - path: _test\.go
+        linters: [gosec, noctx, bodyclose]
+      # The health check probes the URL given on its own command line, and the
+      # CLI and load generator call the broker URL their operator configured.
+      - path: (cmd/spiffebroker/main|cmd/sbctl/.*|loadtest/.*)\.go
+        linters: [gosec]
+        text: G704|G107
+      # Names of audit actions, error reasons, OAuth token types and the test
+      # database's documented local DSNs, not credentials.
+      - path: (internal/domain/domain|internal/store/store|internal/transport/oauth|internal/store/postgres/pgtest/pgtest)\.go
+        linters: [gosec]
+        text: G101
+      # The bodies are JSON documents the broker renders itself and serves as
+      # application/json.
+      - path: internal/transport/oauth\.go
+        linters: [gosec]
+        text: G705
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Prasad-maker/spiffebroker

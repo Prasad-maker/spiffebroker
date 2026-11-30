@@ -1,0 +1,65 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 4 }}
+  ports:
+    - name: api
+      port: {{ include "spiffebroker.servicePort" . }}
+      targetPort: api
+      protocol: TCP
+      {{- with .Values.service.appProtocol }}
+      appProtocol: {{ . }}
+      {{- end }}
+---
+{{- /*
+HTTP/2 multiplexes every request of a client over one connection, which a
+ClusterIP Service pins to one pod. gRPC clients that balance per request
+resolve this headless Service instead (dns:///<name>-headless.<namespace>.svc:8080
+with the round_robin policy) and connect to every ready replica.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}-headless
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 4 }}
+  ports:
+    - name: api
+      port: 8080
+      targetPort: api
+      protocol: TCP
+---
+{{- /*
+The admin port (/metrics, /healthz, /readyz) gets its own ClusterIP Service,
+so the public Service never exposes it, whatever its type.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}-admin
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+    spiffebroker/admin: "true"
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 4 }}
+  ports:
+    - name: admin
+      port: 9090
+      targetPort: admin
+      protocol: TCP

@@ -1,0 +1,130 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if not .Values.secrets.existingSecret }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "spiffebroker.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: broker
+          image: {{ include "spiffebroker.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - name: api
+              containerPort: 8080
+              protocol: TCP
+            - name: admin
+              containerPort: 9090
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "spiffebroker.fullname" . }}-config
+          env:
+            - name: SPIFFEBROKER_DATABASE_URL_FILE
+              value: /etc/spiffebroker/secrets/database-url
+            - name: SPIFFEBROKER_KEY_ENCRYPTION_KEY_FILE
+              value: /etc/spiffebroker/secrets/key-encryption-key
+            {{- if .Values.platformAdmin.enabled }}
+            - name: SPIFFEBROKER_PLATFORM_ADMIN_TOKEN_FILE
+              value: /etc/spiffebroker/secrets/platform-admin-token
+            {{- end }}
+            {{- if .Values.secrets.rotatingKeyEncryptionKey }}
+            - name: SPIFFEBROKER_PREVIOUS_KEY_ENCRYPTION_KEYS_FILE
+              value: /etc/spiffebroker/secrets/previous-key-encryption-keys
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: SPIFFEBROKER_TLS_CERT_FILE
+              value: /etc/spiffebroker/tls/tls.crt
+            - name: SPIFFEBROKER_TLS_KEY_FILE
+              value: /etc/spiffebroker/tls/tls.key
+            {{- end }}
+            - name: SPIFFEBROKER_DRAIN_DELAY
+              value: {{ .Values.drainDelay | quote }}
+            - name: SPIFFEBROKER_SHUTDOWN_TIMEOUT
+              value: {{ .Values.shutdownTimeout | quote }}
+            # The container memory limit, from which the broker derives the
+            # Go runtime's soft limit (90%).
+            - name: SPIFFEBROKER_MEMORY_LIMIT
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+            {{- with .Values.env }}
+            {{- include "spiffebroker.extraEnv" . | nindent 12 }}
+            {{- end }}
+          {{- include "spiffebroker.probes" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            {{- include "spiffebroker.volumeMounts" . | nindent 12 }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/spiffebroker/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- include "spiffebroker.volumes" (list . "broker") | trim | nindent 8 }}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ include "spiffebroker.tlsSecretName" . }}
+            defaultMode: 0440
+        {{- end }}
+      {{- if .Values.topologySpread.enabled }}
+      {{- include "spiffebroker.topologySpread" . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

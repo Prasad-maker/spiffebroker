@@ -1,0 +1,27 @@
+# Chart values for scripts/kind-e2e.sh: the locally built image and the
+# PostgreSQL stand-in from dependencies.yaml. Everything else keeps the
+# chart defaults (HPA, PDB, NetworkPolicies, the migration hook).
+image:
+  repository: docker.io/library/spiffebroker
+  tag: dev
+  pullPolicy: Never
+
+secrets:
+  # verify-full against the throwaway CA kind-e2e.sh creates, as against RDS.
+  databaseURL: postgres://spiffebroker_broker:broker@postgres.spiffebroker-deps:5432/spiffebroker?sslmode=verify-full&sslrootcert=/etc/spiffebroker/database-ca/ca.crt
+  migrateDatabaseURL: postgres://spiffebroker_owner:owner@postgres.spiffebroker-deps:5432/spiffebroker?sslmode=verify-full&sslrootcert=/etc/spiffebroker/database-ca/ca.crt
+  # keyEncryptionKey and platformAdminToken: kind-e2e.sh passes fresh random
+  # values with --set, so none is committed.
+
+databaseCA:
+  configMap: database-ca
+
+# One kind node: a smaller footprint than the production defaults.
+autoscaling:
+  minReplicas: 2
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

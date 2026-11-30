@@ -1,0 +1,101 @@
+# A workload attesting to SpiffeBroker with its Kubernetes identity.
+#
+# The kubelet projects a service account token whose audience is the trust
+# domain, spiffe://acme.test: such a token is useless to any other relying
+# party, and the broker only accepts tokens for audiences under the tenant's
+# trust domain, so one tenant cannot replay another's. The broker verifies
+# the token against the cluster's service account issuer (a trust source),
+# derives selectors from its claims (k8s:ns:payments, k8s:sa:api,
+# k8s:pod-name:..., ...) and issues the SVID of the registration entry they
+# match:
+#
+#   sbctl entry create --trust-domain acme.test --spiffe-id spiffe://acme.test/ns/payments/sa/api \
+#     --source this-cluster --selector k8s:ns:payments --selector k8s:sa:api \
+#     --grant 'ledger-api=ledger:read'
+#
+# This Job runs sbctl from the broker image to mint an X.509-SVID once; a
+# long-running service uses the Go SDK instead (sdk.KubernetesAttestor with
+# the same token path), which renews before expiry and rotates its key.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api
+  namespace: payments
+# The workload never calls the Kubernetes API: no API token is mounted.
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: spiffebroker-attest-example
+  namespace: payments
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: spiffebroker-attest-example
+    spec:
+      serviceAccountName: api
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: attest
+          image: ghcr.io/prasad-maker/spiffebroker:0.1.0
+          command: ["sbctl"]
+          args:
+            - mint
+            - x509
+            - --oidc-token-file=/var/run/secrets/spiffebroker/token
+            - --cert-out=/svid/svid.pem
+            - --key-out=/svid/svid-key.pem
+            - --bundle-out=/svid/bundle.pem
+          env:
+            - name: SPIFFEBROKER_URL
+              value: http://spiffebroker.spiffebroker.svc
+            - name: SPIFFEBROKER_TRUST_DOMAIN
+              value: acme.test
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: spiffebroker-token
+              mountPath: /var/run/secrets/spiffebroker
+              readOnly: true
+            - name: svid
+              mountPath: /svid
+      volumes:
+        - name: spiffebroker-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: spiffe://acme.test
+                  # The minimum; the kubelet refreshes the file at 80%.
+                  expirationSeconds: 600
+        # The SVID and its private key stay in memory.
+        - name: svid
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

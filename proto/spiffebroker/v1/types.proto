@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package spiffebroker.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Prasad-maker/spiffebroker/gen/spiffebroker/v1;brokerv1";
+
+// Credential authenticates a workload to the broker. Attestation evidence
+// (oidc_token, join_token) starts a new session; a broker JWT-SVID continues
+// the session it belongs to.
+message Credential {
+  oneof kind {
+    // A JWT issued by one of the trust domain's trust sources, for example a
+    // Kubernetes projected service account token or a GitHub Actions OIDC
+    // token.
+    string oidc_token = 1;
+    // A single-use join token created by an administrator.
+    string join_token = 2;
+    // A JWT-SVID whose audience includes the broker's own audience.
+    string svid = 3;
+  }
+}
+
+// JWTSVID is a signed JWT-SVID and its decoded claims.
+message JWTSVID {
+  // The compact JWS. It is a bearer credential: never log it.
+  string token = 1;
+  string spiffe_id = 2;
+  repeated string audience = 3;
+  repeated string scopes = 4;
+  // The token's unique ID (jti); revoke it with RevokeRequest.svid_id.
+  string id = 5;
+  // The renewal session the token belongs to (sid).
+  string session_id = 6;
+  google.protobuf.Timestamp issued_at = 7;
+  google.protobuf.Timestamp expires_at = 8;
+}
+
+// X509SVID is a short-lived X.509 certificate whose single URI SAN is the
+// workload's SPIFFE ID.
+message X509SVID {
+  // DER certificates, leaf first.
+  repeated bytes cert_chain = 1;
+  string spiffe_id = 2;
+  // Hex-encoded serial number; revoke it with RevokeRequest.svid_id.
+  string serial = 3;
+  string session_id = 4;
+  google.protobuf.Timestamp issued_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+// RevocationKind names what a revocation applies to.
+enum RevocationKind {
+  REVOCATION_KIND_UNSPECIFIED = 0;
+  // One JWT-SVID (by jti) or X.509-SVID (by serial).
+  REVOCATION_KIND_SVID = 1;
+  // Every SVID of a renewal session.
+  REVOCATION_KIND_SESSION = 2;
+  // Every SVID of a SPIFFE ID issued at or before the revocation.
+  REVOCATION_KIND_SPIFFE_ID = 3;
+  // Every SVID signed by a signing key or CA (emergency rotation).
+  REVOCATION_KIND_KEY = 4;
+}
+
+// Revocation is one entry of a trust domain's revocation feed. Entries
+// expire once every credential they could match has expired.
+message Revocation {
+  // Position in the broker-wide feed; strictly increasing in commit order.
+  int64 seq = 1;
+  string trust_domain = 2;
+  RevocationKind kind = 3;
+  string value = 4;
+  google.protobuf.Timestamp revoked_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  string reason = 7;
+}

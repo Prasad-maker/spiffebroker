@@ -1,0 +1,15 @@
+.git
+.github
+.vscode
+.idea
+**/.DS_Store
+*.out
+*.test
+coverage*
+bin/
+dist/
+docs/
+loadtest/results/
+deploy/helm/
+Dockerfile
+compose.yaml

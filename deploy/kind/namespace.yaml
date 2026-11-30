@@ -1,0 +1,30 @@
+# The hardened release namespace for scripts/kind-e2e.sh.
+#
+# Pod Security: the restricted standard is enforced, so every pod the chart
+# creates (broker, migration Job, helm test pod) must run as non-root
+# without privilege escalation or capabilities, under the RuntimeDefault
+# seccomp profile.
+#
+# NetworkPolicy: every SpiffeBroker pod starts from deny-all, so the release
+# has to work through the chart's own NetworkPolicies. The script's probe
+# pods are not selected.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spiffebroker
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: spiffebroker
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: spiffebroker
+  policyTypes:
+    - Ingress
+    - Egress

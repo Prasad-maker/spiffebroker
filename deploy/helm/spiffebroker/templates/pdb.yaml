@@ -1,0 +1,15 @@
+{{- if .Values.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.pdb.maxUnavailable }}
+  # Crash-looping pods must not block node drains.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 6 }}
+{{- end }}

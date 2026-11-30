@@ -1,0 +1,26 @@
+# Behind a service mesh that terminates mTLS: cleartext HTTP/2 to the pods,
+# a fixed replica count, mesh-managed egress, and a key encryption key
+# rotation in progress (the previous KEK still unseals older signing keys).
+fullnameOverride: identity
+service:
+  port: 8080
+  appProtocol: kubernetes.io/h2c
+podAnnotations:
+  sidecar.istio.io/inject: "true"
+autoscaling:
+  enabled: false
+replicaCount: 2
+topologySpread:
+  enabled: false
+networkPolicy:
+  egress:
+    enabled: false
+env:
+  SPIFFEBROKER_WATCH_HEARTBEAT: 10s
+secrets:
+  databaseURL: postgres://spiffebroker_broker:broker@postgres:5432/spiffebroker?sslmode=disable
+  migrateDatabaseURL: postgres://spiffebroker_owner:owner@postgres:5432/spiffebroker?sslmode=disable
+  keyEncryptionKey: placeholder-new
+  platformAdminToken: placeholder-platform-admin-token-0000
+  rotatingKeyEncryptionKey: true
+  previousKeyEncryptionKeys: placeholder-old

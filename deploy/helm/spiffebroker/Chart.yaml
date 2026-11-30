@@ -1,0 +1,21 @@
+apiVersion: v2
+name: spiffebroker
+description: Short-lived workload identity and authorization broker (SPIFFE JWT/X.509-SVIDs, OAuth token exchange, PostgreSQL).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/Prasad-maker/spiffebroker
+sources:
+  - https://github.com/Prasad-maker/spiffebroker
+keywords:
+  - spiffe
+  - workload-identity
+  - oidc
+  - token-exchange
+  - mtls
+maintainers:
+  - name: Prasad-maker
+    url: https://github.com/Prasad-maker
+annotations:
+  artifacthub.io/license: MIT

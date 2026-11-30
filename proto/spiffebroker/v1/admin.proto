@@ -1,0 +1,327 @@
+syntax = "proto3";
+
+package spiffebroker.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "spiffebroker/v1/types.proto";
+
+option go_package = "github.com/Prasad-maker/spiffebroker/gen/spiffebroker/v1;brokerv1";
+
+// AdminService manages trust domains. Callers authenticate with a bearer
+// token: either the platform administrator token, or a broker JWT-SVID of
+// the target trust domain carrying the scope each method requires.
+service AdminService {
+  // Platform administrators only.
+  rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
+  rpc GetTenant(GetTenantRequest) returns (GetTenantResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Platform administrators only.
+  rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Scope broker:entries:write (read: broker:entries:read).
+  rpc CreateTrustSource(CreateTrustSourceRequest) returns (CreateTrustSourceResponse);
+  rpc ListTrustSources(ListTrustSourcesRequest) returns (ListTrustSourcesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc DeleteTrustSource(DeleteTrustSourceRequest) returns (DeleteTrustSourceResponse);
+  rpc CreateEntry(CreateEntryRequest) returns (CreateEntryResponse);
+  rpc GetEntry(GetEntryRequest) returns (GetEntryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc DeleteEntry(DeleteEntryRequest) returns (DeleteEntryResponse);
+  rpc CreateJoinToken(CreateJoinTokenRequest) returns (CreateJoinTokenResponse);
+
+  // Scope broker:revoke.
+  rpc Revoke(RevokeRequest) returns (RevokeResponse);
+
+  // Scope broker:keys:rotate (read: broker:entries:read).
+  rpc ListKeys(ListKeysRequest) returns (ListKeysResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc RotateKeys(RotateKeysRequest) returns (RotateKeysResponse);
+
+  // Scope broker:audit:read.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// Tenant owns one SPIFFE trust domain, with its own signing keys and CA.
+message Tenant {
+  string id = 1;
+  string name = 2;
+  string trust_domain = 3;
+  google.protobuf.Timestamp created_at = 4;
+  string created_by = 5;
+}
+
+message CreateTenantRequest {
+  string name = 1;
+  string trust_domain = 2;
+}
+
+message CreateTenantResponse {
+  Tenant tenant = 1;
+}
+
+message GetTenantRequest {
+  string trust_domain = 1;
+}
+
+message GetTenantResponse {
+  Tenant tenant = 1;
+}
+
+message ListTenantsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListTenantsResponse {
+  repeated Tenant tenants = 1;
+  string next_page_token = 2;
+}
+
+enum TrustSourceKind {
+  TRUST_SOURCE_KIND_UNSPECIFIED = 0;
+  // Kubernetes projected service account tokens: selectors come from the
+  // kubernetes.io claims (namespace, service account, pod, node).
+  TRUST_SOURCE_KIND_KUBERNETES = 1;
+  // Any OIDC issuer (GitHub Actions, cloud workload identity, ...):
+  // selectors come from `sub` and the configured selector claims.
+  TRUST_SOURCE_KIND_OIDC = 2;
+}
+
+// TrustSource is an external issuer whose tokens the broker accepts as
+// attestation evidence for workloads of one trust domain.
+message TrustSource {
+  string id = 1;
+  string name = 2;
+  TrustSourceKind kind = 3;
+  string issuer = 4;
+  // The audience attestation tokens must carry.
+  string audience = 5;
+  // Exactly one of jwks_url (https) and jwks (an inline JSON Web Key Set).
+  string jwks_url = 6;
+  string jwks = 7;
+  // OIDC sources: top-level string claims turned into selectors.
+  repeated string selector_claims = 8;
+  // Accept each attestation token (by jti) only once.
+  bool single_use = 9;
+  google.protobuf.Timestamp created_at = 10;
+  string created_by = 11;
+}
+
+message CreateTrustSourceRequest {
+  string trust_domain = 1;
+  TrustSource trust_source = 2;
+}
+
+message CreateTrustSourceResponse {
+  TrustSource trust_source = 1;
+}
+
+message ListTrustSourcesRequest {
+  string trust_domain = 1;
+}
+
+message ListTrustSourcesResponse {
+  repeated TrustSource trust_sources = 1;
+}
+
+message DeleteTrustSourceRequest {
+  string trust_domain = 1;
+  string name = 2;
+}
+
+message DeleteTrustSourceResponse {}
+
+// Grant allows an identity to request tokens for an audience, with at most
+// the listed scopes.
+message Grant {
+  string audience = 1;
+  repeated string scopes = 2;
+}
+
+// Entry registers a workload identity: which attested workloads (trust
+// source and selectors) receive which SPIFFE ID, and what that identity may
+// request.
+message Entry {
+  string id = 1;
+  string spiffe_id = 2;
+  // Name of the trust source whose tokens attest this workload. Empty for
+  // entries that only accept join tokens.
+  string trust_source = 3;
+  // Every selector must be present in the attestation evidence, for
+  // example k8s:ns:payments and k8s:sa:api.
+  repeated string selectors = 4;
+  repeated Grant grants = 5;
+  // Maximum (and default) lifetimes. Zero selects the broker defaults.
+  google.protobuf.Duration jwt_ttl = 6;
+  google.protobuf.Duration x509_ttl = 7;
+  // How long renewals may extend a session before re-attestation.
+  google.protobuf.Duration session_ttl = 8;
+  google.protobuf.Timestamp created_at = 9;
+  string created_by = 10;
+}
+
+message CreateEntryRequest {
+  string trust_domain = 1;
+  Entry entry = 2;
+}
+
+message CreateEntryResponse {
+  Entry entry = 1;
+}
+
+message GetEntryRequest {
+  string trust_domain = 1;
+  string id = 2;
+}
+
+message GetEntryResponse {
+  Entry entry = 1;
+}
+
+message ListEntriesRequest {
+  string trust_domain = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListEntriesResponse {
+  repeated Entry entries = 1;
+  string next_page_token = 2;
+}
+
+message DeleteEntryRequest {
+  string trust_domain = 1;
+  string id = 2;
+  // Also revoke every outstanding SVID of the entry's SPIFFE ID.
+  bool revoke_issued = 3;
+}
+
+message DeleteEntryResponse {
+  // Set when revoke_issued was requested.
+  Revocation revocation = 1;
+}
+
+message CreateJoinTokenRequest {
+  string trust_domain = 1;
+  string entry_id = 2;
+  // Default 15 minutes, at most 24 hours.
+  google.protobuf.Duration ttl = 3;
+}
+
+message CreateJoinTokenResponse {
+  string id = 1;
+  // Shown once; only its SHA-256 digest is stored.
+  string token = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message RevokeRequest {
+  string trust_domain = 1;
+  oneof target {
+    // A JWT-SVID ID (jti) or an X.509-SVID serial number.
+    string svid_id = 2;
+    string session_id = 3;
+    string spiffe_id = 4;
+    string key_id = 5;
+  }
+  string reason = 6;
+}
+
+message RevokeResponse {
+  Revocation revocation = 1;
+}
+
+enum KeyKind {
+  KEY_KIND_UNSPECIFIED = 0;
+  // ES256 key that signs JWT-SVIDs.
+  KEY_KIND_JWT = 1;
+  // ECDSA P-256 CA that signs X.509-SVIDs.
+  KEY_KIND_X509 = 2;
+}
+
+enum KeyStatus {
+  KEY_STATUS_UNSPECIFIED = 0;
+  // Published in the bundle, not yet signing.
+  KEY_STATUS_STAGED = 1;
+  // Signing new SVIDs.
+  KEY_STATUS_ACTIVE = 2;
+  // No longer signing; published until its SVIDs have expired.
+  KEY_STATUS_RETIRED = 3;
+  // Unpublished; its private key has been destroyed.
+  KEY_STATUS_EXPIRED = 4;
+}
+
+message SigningKey {
+  string id = 1;
+  KeyKind kind = 2;
+  KeyStatus status = 3;
+  string algorithm = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp activated_at = 6;
+  google.protobuf.Timestamp retired_at = 7;
+  google.protobuf.Timestamp publish_until = 8;
+}
+
+message ListKeysRequest {
+  string trust_domain = 1;
+}
+
+message ListKeysResponse {
+  repeated SigningKey keys = 1;
+}
+
+message RotateKeysRequest {
+  string trust_domain = 1;
+  // Unspecified rotates both kinds.
+  KeyKind kind = 2;
+  // false: stage a new key now; it becomes active after the pre-publication
+  // period. true: activate a new key immediately, unpublish the old one and
+  // revoke everything it signed (key compromise).
+  bool emergency = 3;
+  string reason = 4;
+}
+
+message RotateKeysResponse {
+  repeated SigningKey keys = 1;
+}
+
+message AuditEvent {
+  string id = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+  // Who acted: a SPIFFE ID, "platform-admin" or "system".
+  string actor = 3;
+  // For example svid.issued, svid.renewed, svid.renewal_replayed,
+  // revocation.created, key.activated.
+  string action = 4;
+  // The identity or object acted on.
+  string subject = 5;
+  google.protobuf.Struct details = 6;
+  string request_id = 7;
+}
+
+message ListAuditEventsRequest {
+  string trust_domain = 1;
+  // Optional exact action filter.
+  string action = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListAuditEventsResponse {
+  // Newest first.
+  repeated AuditEvent events = 1;
+  string next_page_token = 2;
+}

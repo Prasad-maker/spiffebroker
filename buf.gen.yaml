@@ -1,0 +1,11 @@
+# The plugins run with `go run module@version`, so code generation needs only
+# Go and buf; nothing is installed globally and the versions are pinned here.
+version: v2
+clean: true
+plugins:
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"]
+    out: gen
+    opt: paths=source_relative
+  - local: ["go", "run", "connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1"]
+    out: gen
+    opt: paths=source_relative

@@ -1,0 +1,7 @@
+# Minimal install: only the required values, everything else at its default.
+secrets:
+  databaseURL: postgres://spiffebroker_broker:broker@postgres:5432/spiffebroker?sslmode=disable
+  migrateDatabaseURL: postgres://spiffebroker_owner:owner@postgres:5432/spiffebroker?sslmode=disable
+  # chart-check.sh only renders these values, so they need not be real keys.
+  keyEncryptionKey: placeholder
+  platformAdminToken: placeholder-platform-admin-token-0000

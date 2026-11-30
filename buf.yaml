@@ -1,0 +1,10 @@
+# buf configuration: `make proto` lints the API and regenerates gen/.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

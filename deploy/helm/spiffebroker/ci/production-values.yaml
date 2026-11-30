@@ -1,0 +1,59 @@
+# Production-like install: an external Secret, a pinned image digest, TLS from
+# cert-manager, a public ingress for relying parties (OIDC discovery, JWKS)
+# and gRPC clients, verified database TLS, Prometheus Operator, and no static
+# platform administrator token once tenants are onboarded.
+image:
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+config:
+  logLevel: warn
+  publicURL: https://identity.example.com
+  auditRetention: 2160h
+  database:
+    maxConns: 30
+platformAdmin:
+  enabled: false
+secrets:
+  existingSecret: spiffebroker-credentials
+tls:
+  enabled: true
+  certManager:
+    enabled: true
+    issuerRef:
+      name: internal-ca
+    extraDNSNames:
+      - identity.example.com
+# Database URLs end in ?sslmode=verify-full&sslrootcert=/etc/spiffebroker/database-ca/ca.crt
+databaseCA:
+  configMap: rds-ca
+  key: global-bundle.pem
+priorityClassName: platform-critical
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: GRPCS
+    cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: identity.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: identity-example-com-tls
+      hosts: [identity.example.com]
+networkPolicy:
+  apiIngressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    - namespaceSelector:
+        matchLabels:
+          spiffebroker.dev/workloads: "true"
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

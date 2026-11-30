@@ -1,0 +1,73 @@
+# Alerting rules for SpiffeBroker, as a rule file for Prometheus
+# (promtool check rules) and the spec of the chart's PrometheusRule.
+groups:
+  - name: spiffebroker
+    rules:
+      - alert: SpiffeBrokerRevocationDataStale
+        # Replicas fail closed (refuse validation) at revocationMaxStaleness,
+        # 1m by default; this fires well before.
+        expr: max by (namespace, pod) (spiffebroker_revocation_data_age_seconds) > 30
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SpiffeBroker replica {{ $labels.pod }} cannot refresh revocations"
+          description: >-
+            The replica last synchronised revocations {{ $value | humanizeDuration }} ago.
+            Validation fails closed once the data is older than revocationMaxStaleness;
+            check the database connection.
+
+      - alert: SpiffeBrokerNotificationsDisconnected
+        # Without LISTEN/NOTIFY, revocations and key changes still arrive
+        # through polling, but up to revocationPollInterval later.
+        expr: max by (namespace, pod) (spiffebroker_notifications_connected) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SpiffeBroker replica {{ $labels.pod }} receives no change notifications"
+          description: Revocations propagate to this replica by polling only, i.e. seconds instead of milliseconds.
+
+      - alert: SpiffeBrokerReplayDetected
+        # Each replay means a credential was presented twice: the broker
+        # already revoked the session, but someone may hold a stolen token.
+        expr: sum by (namespace, kind) (increase(spiffebroker_replays_detected_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "SpiffeBroker refused a replayed {{ $labels.kind }} credential"
+          description: >-
+            A {{ $labels.kind }} credential was used twice in the last 5 minutes. The affected
+            session was revoked; investigate the svid.renewal_replayed and attestation.replayed
+            audit events for possible token theft.
+
+      - alert: SpiffeBrokerErrors
+        expr: |
+          sum by (namespace) (rate(spiffebroker_rpc_requests_total{code=~"internal|unknown|unavailable|data_loss"}[5m]))
+            / sum by (namespace) (rate(spiffebroker_rpc_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: SpiffeBroker fails more than 1% of requests
+          description: "{{ $value | humanizePercentage }} of requests failed with server errors over the last 5 minutes."
+
+      - alert: SpiffeBrokerSlowIssuance
+        expr: |
+          histogram_quantile(0.99, sum by (namespace, le) (rate(spiffebroker_rpc_duration_seconds_bucket{procedure=~".*/(MintJWTSVID|RenewJWTSVID|MintX509SVID)"}[5m]))) > 0.25
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: SpiffeBroker issuance p99 latency is above 250ms
+          description: "p99 issuance latency is {{ $value | humanizeDuration }}; check database latency and connection pool saturation."
+
+      - alert: SpiffeBrokerDatabasePoolSaturated
+        expr: |
+          max by (namespace, pod) (spiffebroker_db_pool_acquired_connections / spiffebroker_db_pool_max_connections) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SpiffeBroker replica {{ $labels.pod }} uses over 90% of its database connections"
+          description: Requests queue for connections; scale out or raise config.database.maxConns within the database's max_connections.

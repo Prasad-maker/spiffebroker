@@ -1,0 +1,30 @@
+# Build output
+/bin/
+/dist/
+/spiffebroker
+/sbctl
+
+# Go tests and coverage
+*.test
+*.out
+/coverage*
+
+# Packaged Helm charts
+*.tgz
+
+# Load test results
+/loadtest/results/
+
+# Local settings and generated credentials
+.env
+.env.*
+*.pem
+!deploy/**/testdata/*.pem
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
+
+# Demo working files
+/.demo/

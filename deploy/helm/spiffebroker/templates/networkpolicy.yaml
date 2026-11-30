@@ -1,0 +1,83 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $test := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "test")) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "broker") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "spiffebroker.componentSelectorLabels" (list . "broker") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if $np.egress.enabled }}
+    - Egress
+    {{- end }}
+  ingress:
+    - ports:
+        - port: api
+          protocol: TCP
+      {{- with $np.apiIngressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    # Metrics scrapers and the chart's helm test pod.
+    - ports:
+        - port: admin
+          protocol: TCP
+      from:
+        {{- with $np.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- toYaml (list $test) | nindent 8 }}
+  {{- if $np.egress.enabled }}
+  egress:
+    - to:
+        {{- toYaml $np.egress.dns | nindent 8 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with $np.egress.rules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- if and .Values.migrate.enabled $np.egress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}-migrate
+  labels:
+    {{- include "spiffebroker.componentLabels" (list . "migrate") | nindent 4 }}
+  # The migration Job runs before regular resources exist, so its egress
+  # policy is a hook too: namespaces with default-deny egress would block
+  # the Job. Helm deletes hook-succeeded resources once every hook of the
+  # event has succeeded, i.e. after the Job.
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "spiffebroker.componentSelectorLabels" (list . "migrate") | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml $np.egress.dns | nindent 8 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with $np.egress.rules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package spiffebroker.v1;
+
+import "google/protobuf/duration.proto";
+import "spiffebroker/v1/types.proto";
+
+option go_package = "github.com/Prasad-maker/spiffebroker/gen/spiffebroker/v1;brokerv1";
+
+// WorkloadService issues and renews workload credentials. Every request
+// carries its own credential; least-privilege policy (the matching
+// registration entry's grants and TTLs) decides what is issued.
+service WorkloadService {
+  // MintJWTSVID issues a JWT-SVID for the requested audiences and scopes.
+  // With attestation evidence it starts a session (token exchange from an
+  // external identity); with a broker JWT-SVID it exchanges that token for
+  // one scoped to another audience in the same session.
+  rpc MintJWTSVID(MintJWTSVIDRequest) returns (MintJWTSVIDResponse);
+
+  // RenewJWTSVID exchanges a broker JWT-SVID for a fresh one in the same
+  // session. Each token renews at most once: presenting an already-renewed
+  // token is treated as theft and revokes the whole session.
+  rpc RenewJWTSVID(RenewJWTSVIDRequest) returns (RenewJWTSVIDResponse);
+
+  // MintX509SVID signs a short-lived X.509-SVID for the public key in a
+  // PKCS#10 CSR. The CSR's signature proves possession of the private key;
+  // everything else in it is ignored.
+  rpc MintX509SVID(MintX509SVIDRequest) returns (MintX509SVIDResponse);
+}
+
+message MintJWTSVIDRequest {
+  string trust_domain = 1;
+  Credential credential = 2;
+  // At least one audience; each must be granted by the registration entry.
+  repeated string audience = 3;
+  // Must be granted for every requested audience. Empty means no scopes.
+  repeated string scopes = 4;
+  // Optional; never longer than the entry allows.
+  google.protobuf.Duration ttl = 5;
+  // Optional: selects the identity when several registration entries match.
+  string spiffe_id = 6;
+}
+
+message MintJWTSVIDResponse {
+  JWTSVID svid = 1;
+}
+
+message RenewJWTSVIDRequest {
+  // The current broker JWT-SVID; its audience must include the broker.
+  string svid = 1;
+}
+
+message RenewJWTSVIDResponse {
+  JWTSVID svid = 1;
+}
+
+message MintX509SVIDRequest {
+  string trust_domain = 1;
+  Credential credential = 2;
+  // DER-encoded PKCS#10 certificate signing request.
+  bytes csr = 3;
+  google.protobuf.Duration ttl = 4;
+  string spiffe_id = 5;
+}
+
+message MintX509SVIDResponse {
+  X509SVID svid = 1;
+  // DER X.509 authorities of the trust domain, for verifying peers.
+  repeated bytes bundle = 2;
+}

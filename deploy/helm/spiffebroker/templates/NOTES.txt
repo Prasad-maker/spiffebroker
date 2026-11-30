@@ -1,0 +1,40 @@
+SpiffeBroker {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+Check the rollout:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "spiffebroker.fullname" . }}
+  helm -n {{ .Release.Namespace }} test {{ .Release.Name }}
+
+Workloads reach the API at {{ include "spiffebroker.publicURL" . }}, which also
+prefixes the issuer of every JWT-SVID ({{ include "spiffebroker.publicURL" . }}/td/<trust domain>).
+gRPC clients that balance per request: dns:///{{ include "spiffebroker.fullname" . }}-headless.{{ .Release.Namespace }}.svc:8080
+{{- if .Values.platformAdmin.enabled }}
+
+Onboard a tenant as the platform administrator, then let this cluster's
+service account tokens attest its workloads (sbctl is in the image, or
+go install github.com/Prasad-maker/spiffebroker/cmd/sbctl@latest):
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "spiffebroker.fullname" . }} 8080:{{ include "spiffebroker.servicePort" . }} &
+{{- if .Values.tls.enabled }}
+  # The certificate names the Service, not localhost: map it to 127.0.0.1 in
+  # /etc/hosts, and add --ca-file for a private CA.
+  export SPIFFEBROKER_URL=https://{{ include "spiffebroker.fullname" . }}.{{ .Release.Namespace }}.svc:8080
+{{- else }}
+  export SPIFFEBROKER_URL=http://localhost:8080
+{{- end }}
+  export SPIFFEBROKER_TRUST_DOMAIN=example.org
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "spiffebroker.secretName" . }} \
+    -o jsonpath='{.data.{{ .Values.secrets.keys.platformAdminToken }}}' | base64 -d > platform.token
+  sbctl tenant create --token-file platform.token
+  sbctl source create --token-file platform.token --name this-cluster --kind kubernetes \
+    --issuer "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" \
+    --jwks-file <(kubectl get --raw /openid/v1/jwks)
+
+Pods then attest with a projected service account token for the audience
+spiffe://example.org: see deploy/kubernetes/example-workload.yaml.
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+
+WARNING: credentials come from inline values and are stored in the Helm
+release. Use secrets.existingSecret outside development.
+{{- end }}

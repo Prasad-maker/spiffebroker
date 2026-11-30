@@ -1,0 +1,115 @@
+# In-cluster stand-in for the managed database, for scripts/kind-e2e.sh:
+# PostgreSQL that accepts TLS connections only (pg_hba.conf rejects the
+# rest), so the release must connect with sslmode=verify-full as it would
+# to RDS or Cloud SQL. The script creates the postgres-init ConfigMap from
+# the files docker compose mounts, and the postgres-tls Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: spiffebroker-deps
+data:
+  pg_hba.conf: |
+    # The entrypoint initialises the database over the local socket.
+    local     all  all                trust
+    hostnossl all  all  0.0.0.0/0     reject
+    hostnossl all  all  ::/0          reject
+    hostssl   all  all  0.0.0.0/0     scram-sha-256
+    hostssl   all  all  ::/0          scram-sha-256
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: spiffebroker-deps
+spec:
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        # PostgreSQL reads its TLS key through this group: it accepts a
+        # root-owned key with mode 0640.
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: postgres:18.7
+          args:
+            - postgres
+            - -c
+            - max_connections=200
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgres-tls/tls.crt
+            - -c
+            - ssl_key_file=/etc/postgres-tls/tls.key
+            - -c
+            - hba_file=/etc/postgres-config/pg_hba.conf
+          env:
+            - name: POSTGRES_PASSWORD
+              value: postgres
+            - name: POSTGRES_DB
+              value: spiffebroker
+            - name: SPIFFEBROKER_OWNER_PASSWORD
+              value: owner
+            - name: SPIFFEBROKER_BROKER_PASSWORD
+              value: broker
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              # TCP, not the socket: the entrypoint's init server listens on
+              # the socket only.
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "spiffebroker"]
+            periodSeconds: 2
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/10-spiffebroker-roles.sh
+              subPath: 10-spiffebroker-roles.sh
+            - name: init
+              mountPath: /spiffebroker/bootstrap-roles.sql
+              subPath: bootstrap-roles.sql
+            - name: config
+              mountPath: /etc/postgres-config
+            - name: tls
+              mountPath: /etc/postgres-tls
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0555
+        - name: config
+          configMap:
+            name: postgres-config
+        - name: tls
+          secret:
+            secretName: postgres-tls
+            defaultMode: 0640
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: spiffebroker-deps
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

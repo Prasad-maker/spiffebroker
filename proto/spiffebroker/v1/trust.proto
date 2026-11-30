@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package spiffebroker.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "spiffebroker/v1/types.proto";
+
+option go_package = "github.com/Prasad-maker/spiffebroker/gen/spiffebroker/v1;brokerv1";
+
+// TrustService is public: it serves what relying parties need to validate
+// SVIDs, and holds no secrets.
+service TrustService {
+  // ValidateJWTSVID checks a JWT-SVID's signature, lifetime (with clock-skew
+  // leeway), trust domain, audience, scopes and revocation status. Invalid
+  // tokens fail with UNAUTHENTICATED (PERMISSION_DENIED for missing scopes)
+  // and a google.rpc.ErrorInfo detail whose reason is machine-readable.
+  rpc ValidateJWTSVID(ValidateJWTSVIDRequest) returns (ValidateJWTSVIDResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // GetBundle returns the trust domain's X.509 authorities and JWT signing
+  // keys, including keys staged for rotation and retired keys whose tokens
+  // may still be valid.
+  rpc GetBundle(GetBundleRequest) returns (GetBundleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // ListRevocations returns the trust domain's unexpired revocations after
+  // a cursor.
+  rpc ListRevocations(ListRevocationsRequest) returns (ListRevocationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // WatchRevocations streams new revocations as the broker learns of them,
+  // with periodic heartbeats that report the broker's sync freshness.
+  rpc WatchRevocations(WatchRevocationsRequest) returns (stream WatchRevocationsResponse);
+}
+
+message ValidateJWTSVIDRequest {
+  string token = 1;
+  // The audience the relying party expects; required.
+  string audience = 2;
+  // Optional: the trust domain the relying party accepts. Defaults to the
+  // token's own, which is only safe when the caller checks spiffe_id.
+  string trust_domain = 3;
+  // Optional: scopes the token must carry.
+  repeated string required_scopes = 4;
+}
+
+message ValidateJWTSVIDResponse {
+  string spiffe_id = 1;
+  repeated string audience = 2;
+  repeated string scopes = 3;
+  string id = 4;
+  string session_id = 5;
+  google.protobuf.Timestamp issued_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+}
+
+message GetBundleRequest {
+  string trust_domain = 1;
+}
+
+message JWTAuthority {
+  string key_id = 1;
+  // PKIX (SubjectPublicKeyInfo) DER.
+  bytes public_key = 2;
+  string algorithm = 3;
+}
+
+message GetBundleResponse {
+  string trust_domain = 1;
+  // Increases whenever the bundle's contents change.
+  int64 sequence = 2;
+  // How often relying parties should refresh the bundle.
+  google.protobuf.Duration refresh_hint = 3;
+  // DER-encoded CA certificates.
+  repeated bytes x509_authorities = 4;
+  repeated JWTAuthority jwt_authorities = 5;
+}
+
+message ListRevocationsRequest {
+  string trust_domain = 1;
+  // Return revocations with seq greater than this; 0 returns all unexpired
+  // revocations.
+  int64 since = 2;
+}
+
+message ListRevocationsResponse {
+  repeated Revocation revocations = 1;
+  // Pass as `since` next time.
+  int64 next_since = 2;
+  // When the serving broker last synchronised its revocation cache with the
+  // database. Relying parties fail closed when this grows too old.
+  google.protobuf.Timestamp synced_at = 3;
+  // The broker's clock, to measure synced_at's age without trusting the
+  // relying party's clock.
+  google.protobuf.Timestamp server_time = 4;
+}
+
+message WatchRevocationsRequest {
+  string trust_domain = 1;
+  int64 since = 2;
+}
+
+message WatchRevocationsResponse {
+  // Empty in heartbeats.
+  repeated Revocation revocations = 1;
+  int64 next_since = 2;
+  google.protobuf.Timestamp synced_at = 3;
+  google.protobuf.Timestamp server_time = 4;
+}

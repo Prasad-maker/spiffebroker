@@ -1,0 +1,291 @@
+# Default values for the spiffebroker chart. See README.md for the full guide.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/prasad-maker/spiffebroker
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Pins the image by digest (sha256:...); takes precedence over tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Broker settings, rendered into a ConfigMap of SPIFFEBROKER_* variables. Use
+# env for anything not listed here.
+config:
+  logLevel: info
+  # Base URL of the API as workloads and relying parties reach it. JWT-SVID
+  # issuers are <publicURL>/td/<trust domain>, so changing it invalidates the
+  # tokens in circulation. Default: the first ingress host when the ingress
+  # is enabled, otherwise the in-cluster Service URL.
+  publicURL: ""
+  # Audience of broker SVIDs: the credentials workloads present to exchange,
+  # renew and administer.
+  brokerAudience: spiffebroker
+  # Clock difference tolerated between the broker, workloads and attestation
+  # issuers when checking exp, nbf and iat (at most 5m).
+  clockSkewLeeway: 30s
+  # Lifetimes: registration entries choose within these bounds.
+  ttl:
+    jwtDefault: 5m
+    jwtMax: 1h
+    x509Default: 1h
+    x509Max: 24h
+    sessionDefault: 24h
+    sessionMax: 720h
+  # Signing key and CA rotation. New keys are published this long before
+  # they sign, so relying parties have them in their bundles first.
+  rotation:
+    jwtKeyPeriod: 24h
+    jwtKeyPrepublish: 1h
+    x509CAPeriod: 168h
+    x509CAPrepublish: 24h
+  # Each replica polls the revocation feed at this interval, besides change
+  # notifications; validation fails closed once its revocation data is older
+  # than revocationMaxStaleness, e.g. while the database is unreachable.
+  revocationPollInterval: 5s
+  revocationMaxStaleness: 1m
+  # Audit events older than this are purged (at least 24h); empty keeps them.
+  auditRetention: ""
+  # Connection pool per pod: replicas x maxConns must stay below the
+  # database's max_connections.
+  database:
+    maxConns: 20
+    minConns: 2
+    maxConnLifetime: 30m
+    maxConnIdleTime: 5m
+    statementTimeout: 10s
+
+# Extra SPIFFEBROKER_* settings, e.g. SPIFFEBROKER_WATCH_HEARTBEAT: 15s.
+env: {}
+
+# The platform administrator authenticates with a static bearer token and is
+# the only principal that can create tenants. Tenant administrators use their
+# own short-lived SVIDs, so after onboarding the token can be switched off
+# (false) and treated as a break-glass credential.
+platformAdmin:
+  enabled: true
+
+# Credentials, mounted read-only as files (never environment variables) into
+# the pods that need them. In production point existingSecret at a Secret
+# managed outside the chart (External Secrets Operator, Sealed Secrets, ...)
+# holding the keys below. Without existingSecret the chart creates the Secret
+# from the inline values, which then live in the Helm release: acceptable for
+# development only. Pods read the files at startup: restart them after
+# changing the Secret.
+secrets:
+  existingSecret: ""
+  keys:
+    # postgres://spiffebroker_broker:...@host:5432/spiffebroker?sslmode=verify-full
+    databaseURL: database-url
+    # postgres://spiffebroker_owner:...@host:5432/spiffebroker?sslmode=verify-full
+    # (the migration Job only)
+    migrateDatabaseURL: migrate-database-url
+    # 32 random bytes, hex or base64, sealing the signing keys stored in
+    # PostgreSQL: openssl rand -hex 32
+    keyEncryptionKey: key-encryption-key
+    # At least 32 characters: openssl rand -hex 32 (with platformAdmin.enabled)
+    platformAdminToken: platform-admin-token
+    # Comma-separated previous key encryption keys (with
+    # rotatingKeyEncryptionKey): they only open signing keys sealed before
+    # the KEK rotation, until those keys have retired.
+    previousKeyEncryptionKeys: previous-key-encryption-keys
+  # Set during a key encryption key rotation; see the chart README.
+  rotatingKeyEncryptionKey: false
+  databaseURL: ""
+  migrateDatabaseURL: ""
+  keyEncryptionKey: ""
+  platformAdminToken: ""
+  previousKeyEncryptionKeys: ""
+
+# TLS on the API port. Without it the broker serves HTTP/1.1 and cleartext
+# HTTP/2 (h2c) for a service mesh or the ingress to terminate TLS: workloads
+# then send their credentials over the mesh's mTLS.
+tls:
+  enabled: false
+  # kubernetes.io/tls Secret with tls.crt and tls.key, re-read on every
+  # handshake so renewals need no restart. Default: <fullname>-tls.
+  secretName: ""
+  # Issue that Secret with cert-manager.
+  certManager:
+    enabled: false
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: ""
+    duration: 2160h
+    renewBefore: 360h
+    # DNS names besides the Service names, e.g. the ingress host.
+    extraDNSNames: []
+
+# CA bundle that signed the database server certificate, for
+# sslmode=verify-full when it is not a public CA. The key of this ConfigMap
+# is mounted at /etc/spiffebroker/database-ca/ca.crt in the broker and
+# migration pods; add &sslrootcert=/etc/spiffebroker/database-ca/ca.crt to
+# the database URLs.
+databaseCA:
+  configMap: ""
+  key: ca.crt
+
+# Ignored while autoscaling is enabled.
+replicaCount: 3
+# Readiness fails for this long after SIGTERM, so endpoints stop routing to
+# the pod before it stops accepting requests; then in-flight requests get
+# shutdownTimeout, and revocation watch streams are closed so clients
+# reconnect to another replica.
+drainDelay: 5s
+shutdownTimeout: 20s
+# Must exceed drainDelay + shutdownTimeout.
+terminationGracePeriodSeconds: 40
+
+# Signing is CPU-bound and bursty (every workload renews on a schedule), so
+# there is no CPU limit to throttle it; add one if your policies require it.
+resources:
+  requests:
+    cpu: 250m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: ["ALL"]
+
+# Spreads the replicas across zones and nodes (best effort).
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+
+service:
+  type: ClusterIP
+  # Default: 443 with tls.enabled, otherwise 80.
+  port: 0
+  # e.g. kubernetes.io/h2c, so a mesh or gateway speaks HTTP/2 (gRPC) to
+  # cleartext pods.
+  appProtocol: ""
+  annotations: {}
+
+# The API for clients outside the cluster, e.g. relying parties fetching
+# OIDC discovery and JWKS documents. gRPC clients need an ingress that
+# proxies HTTP/2 to the pods (ingress-nginx: backend-protocol GRPC, or
+# GRPCS with tls.enabled); Connect and HTTP/JSON clients work over HTTP/1.1.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: spiffebroker.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 60
+
+pdb:
+  enabled: true
+  maxUnavailable: 1
+
+# The broker never calls the Kubernetes API: the account has no token.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Database migrations run as a pre-install/pre-upgrade hook Job with the
+# owner credentials; the broker pods never see them.
+migrate:
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+networkPolicy:
+  enabled: true
+  # Peers allowed to reach the API port; empty allows every source, since
+  # workloads in any namespace attest, renew and validate.
+  apiIngressFrom: []
+  # Peers allowed to reach the admin port (/metrics, /healthz, /readyz).
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  egress:
+    enabled: true
+    # Where pods resolve DNS (UDP and TCP 53 are allowed to these peers).
+    dns:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    # NetworkPolicyEgressRules. The default allows PostgreSQL, and HTTPS for
+    # the trust sources' JWKS documents, to any address except the instance
+    # metadata service (the broker also refuses private addresses for JWKS:
+    # defence in depth against SSRF through a malicious trust source); plus
+    # PostgreSQL to in-cluster pods, which some CNIs (Cilium) never match
+    # with ipBlock.
+    rules:
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except:
+                - 169.254.169.254/32
+        ports:
+          - port: 5432
+            protocol: TCP
+          - port: 443
+            protocol: TCP
+      - to:
+          - namespaceSelector: {}
+        ports:
+          - port: 5432
+            protocol: TCP
+
+# Prometheus Operator integration.
+serviceMonitor:
+  enabled: false
+  interval: 15s
+  scrapeTimeout: 10s
+  # e.g. release: kube-prometheus-stack
+  labels: {}
+
+# Alerts from files/alerts.yml (the same rules work without the operator).
+prometheusRule:
+  enabled: false
+  labels: {}

@@ -1,0 +1,34 @@
+{{- include "spiffebroker.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "spiffebroker.fullname" . }}-config
+  labels:
+    {{- include "spiffebroker.labels" . | nindent 4 }}
+data:
+  {{- with .Values.config }}
+  SPIFFEBROKER_LOG_LEVEL: {{ .logLevel | quote }}
+  SPIFFEBROKER_PUBLIC_URL: {{ include "spiffebroker.publicURL" $ | quote }}
+  SPIFFEBROKER_BROKER_AUDIENCE: {{ .brokerAudience | quote }}
+  SPIFFEBROKER_CLOCK_SKEW_LEEWAY: {{ .clockSkewLeeway | quote }}
+  SPIFFEBROKER_JWT_DEFAULT_TTL: {{ .ttl.jwtDefault | quote }}
+  SPIFFEBROKER_JWT_MAX_TTL: {{ .ttl.jwtMax | quote }}
+  SPIFFEBROKER_X509_DEFAULT_TTL: {{ .ttl.x509Default | quote }}
+  SPIFFEBROKER_X509_MAX_TTL: {{ .ttl.x509Max | quote }}
+  SPIFFEBROKER_SESSION_DEFAULT_TTL: {{ .ttl.sessionDefault | quote }}
+  SPIFFEBROKER_SESSION_MAX_TTL: {{ .ttl.sessionMax | quote }}
+  SPIFFEBROKER_JWT_KEY_ROTATION_PERIOD: {{ .rotation.jwtKeyPeriod | quote }}
+  SPIFFEBROKER_JWT_KEY_PREPUBLISH: {{ .rotation.jwtKeyPrepublish | quote }}
+  SPIFFEBROKER_X509_CA_ROTATION_PERIOD: {{ .rotation.x509CAPeriod | quote }}
+  SPIFFEBROKER_X509_CA_PREPUBLISH: {{ .rotation.x509CAPrepublish | quote }}
+  SPIFFEBROKER_REVOCATION_POLL_INTERVAL: {{ .revocationPollInterval | quote }}
+  SPIFFEBROKER_REVOCATION_MAX_STALENESS: {{ .revocationMaxStaleness | quote }}
+  {{- with .auditRetention }}
+  SPIFFEBROKER_AUDIT_RETENTION: {{ . | quote }}
+  {{- end }}
+  SPIFFEBROKER_DB_MAX_CONNS: {{ .database.maxConns | toString | quote }}
+  SPIFFEBROKER_DB_MIN_CONNS: {{ .database.minConns | toString | quote }}
+  SPIFFEBROKER_DB_MAX_CONN_LIFETIME: {{ .database.maxConnLifetime | quote }}
+  SPIFFEBROKER_DB_MAX_CONN_IDLE_TIME: {{ .database.maxConnIdleTime | quote }}
+  SPIFFEBROKER_DB_STATEMENT_TIMEOUT: {{ .database.statementTimeout | quote }}
+  {{- end }}
